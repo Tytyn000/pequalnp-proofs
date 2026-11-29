@@ -153,7 +153,7 @@ if (process.argv.includes('--four-block-cuts') || process.argv.includes('--block
       return bit;
     });
     for (const {inputs,width,inside,outside} of dependencies) {
-      const escapes = inputs.map(i=>live[i]);
+      const escapes = [];
       const blockSignals = live.slice(10).map((active,i)=>{
         const crosses = fresh(), mixed = fresh();
         add(-crosses,active);
@@ -165,14 +165,16 @@ if (process.argv.includes('--four-block-cuts') || process.argv.includes('--block
         escapes.push(mixed);
         return crosses;
       });
+      blockSignals.push(...inputs.map(i=>live[i]));
+      const signalCount = blockSignals.length;
       // Outside-only signals carry no information about the block.
       // A mixed signal invalidates the one-way separation argument.
-      if (cut<width) add(...escapes);
+      if (signalCount<width) add(...escapes);
       else if (width===2) {
-        for (let a=0;a<cut;a++)
+        for (let a=0;a<signalCount;a++)
           add(...escapes,...blockSignals.filter((_,i)=>i!==a));
-      } else for (let a=0;a<cut;a++) {
-        for (let b=a+1;b<cut;b++)
+      } else for (let a=0;a<signalCount;a++) {
+        for (let b=a+1;b<signalCount;b++)
           add(...escapes,...blockSignals.filter((_,i)=>i!==a && i!==b));
       }
     }
