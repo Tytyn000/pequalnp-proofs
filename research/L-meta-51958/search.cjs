@@ -115,6 +115,27 @@ if (strong) {
     add(...readers);
   }
 }
+if (process.argv.includes('--positive-paths')) {
+  if (!strong) throw new Error('--positive-paths requires --strong');
+  // Every essential input of a monotone function needs a path avoiding NOT.
+  // Otherwise increasing that input can only decrease the output.
+  const reaches = Array(10+size).fill(-truth);
+  reaches[10+size-1] = truth;
+  for (let wire=10+size-2;wire>=2;wire--) {
+    const paths = [];
+    for (let j=Math.max(0,wire-9);j<size;j++) {
+      const {left,right,ops} = gates[j];
+      const path = fresh();
+      add(-path,left[wire],right[wire]);
+      if (allowNot) add(-path,-ops[2]);
+      add(-path,reaches[10+j]);
+      paths.push(path);
+    }
+    reaches[wire] = fresh();
+    add(-reaches[wire],...paths);
+    if (wire<10) add(reaches[wire]);
+  }
+}
 if (process.argv.includes('--four-block-cuts') || process.argv.includes('--block-width-cuts')) {
   if (!strong) throw new Error('--four-block-cuts requires the output at the end');
   const inputBlocks = [];
