@@ -128,20 +128,32 @@ if (process.argv.includes('--four-block-cuts') || process.argv.includes('--block
     const width = Math.ceil(Math.log2(rows.size));
     if (width>=2) inputBlocks.push({inputs,width});
   }
-  const dependencies = inputBlocks.map(({inputs,width}) => {
-    function propagate(inBlock) {
-      const wires = [-truth,-truth,...Array.from({length:8},(_,i)=>
-        inputs.includes(i+2)===inBlock ? truth : -truth)];
-      for (const {left,right} of gates) {
-        const a = read(left,wires), b = read(right,wires), out = fresh();
-        add(-a,out);
-        add(-b,out);
-        add(a,b,-out);
-        wires.push(out);
-      }
-      return wires.slice(10);
+  const byInput = allInputs.map(input => {
+    const wires = [-truth,-truth,...allInputs.map(i=>i===input ? truth : -truth)];
+    for (const {left,right} of gates) {
+      const a = read(left,wires), b = read(right,wires), out = fresh();
+      add(-a,out);
+      add(-b,out);
+      add(a,b,-out);
+      wires.push(out);
     }
-    return {inputs,width,inside:propagate(true),outside:propagate(false)};
+    return wires.slice(10);
+  });
+  function unionDependency(indices, gate) {
+    const literals = indices.map(i=>byInput[i][gate]);
+    if (literals.length===1) return literals[0];
+    const out = fresh();
+    for (const literal of literals) add(-literal,out);
+    add(-out,...literals);
+    return out;
+  }
+  const dependencies = inputBlocks.map(({inputs,width}) => {
+    const indices = allInputs.filter(i=>inputs.includes(i+2));
+    const others = allInputs.filter(i=>!inputs.includes(i+2));
+    const prefix = gates.slice(0,-1);
+    return {inputs,width,
+      inside:prefix.map((_,i)=>unionDependency(indices,i)),
+      outside:prefix.map((_,i)=>unionDependency(others,i))};
   });
   for (let cut=1;cut<size;cut++) {
     const later = gates.slice(cut);
