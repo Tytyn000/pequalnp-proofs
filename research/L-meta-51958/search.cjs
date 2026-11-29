@@ -122,6 +122,21 @@ if (process.argv.includes('--four-block-cuts')) {
     for (let b=a+1;b<8;b++)
       for (let c=b+1;c<8;c++)
         for (let d=c+1;d<8;d++) inputBlocks.push([a+2,b+2,c+2,d+2]);
+  const dependencies = inputBlocks.map(inputs => {
+    function propagate(inBlock) {
+      const wires = [-truth,-truth,...Array.from({length:8},(_,i)=>
+        inputs.includes(i+2)===inBlock ? truth : -truth)];
+      for (const {left,right} of gates) {
+        const a = read(left,wires), b = read(right,wires), out = fresh();
+        add(-a,out);
+        add(-b,out);
+        add(a,b,-out);
+        wires.push(out);
+      }
+      return wires.slice(10);
+    }
+    return {inputs, inside:propagate(true), outside:propagate(false)};
+  });
   for (let cut=1;cut<size;cut++) {
     const later = gates.slice(cut);
     const live = Array.from({length:10+cut},(_,wire)=>{
@@ -131,26 +146,27 @@ if (process.argv.includes('--four-block-cuts')) {
       add(-bit,...readers);
       return bit;
     });
-    const prior = live.slice(10);
-    const earlier = gates.slice(0,cut);
-    function escapes(inputs) {
-      // The prefix signals must depend only on the selected block.
-      // Reading any outside input before the cut invalidates this test.
-      const outsideReads = Array.from({length:8},(_,i)=>i+2)
-        .filter(wire=>!inputs.includes(wire))
-        .flatMap(wire=>earlier.flatMap(({left,right})=>[left[wire],right[wire]]));
-      return [...inputs.map(i=>live[i]),...outsideReads];
-    }
-    // If three gate signals cross the cut, the width test has no restriction.
-    // Otherwise every choice of four original inputs needs a direct read.
-    for (let a=0;a<prior.length;a++) {
-      for (let b=a+1;b<prior.length;b++) {
-        const remaining = prior.filter((_,i)=>i!==a && i!==b);
-        for (const inputs of inputBlocks) add(...escapes(inputs),...remaining);
+    for (const {inputs,inside,outside} of dependencies) {
+      const escapes = inputs.map(i=>live[i]);
+      const blockSignals = live.slice(10).map((active,i)=>{
+        const crosses = fresh(), mixed = fresh();
+        add(-crosses,active);
+        add(-crosses,inside[i]);
+        add(-active,-inside[i],crosses);
+        add(-mixed,crosses);
+        add(-mixed,outside[i]);
+        add(-crosses,-outside[i],mixed);
+        escapes.push(mixed);
+        return crosses;
+      });
+      // Outside-only signals carry no information about the block.
+      // A mixed signal invalidates the one-way separation argument.
+      if (cut<3) add(...escapes);
+      else for (let a=0;a<cut;a++) {
+        for (let b=a+1;b<cut;b++)
+          add(...escapes,...blockSignals.filter((_,i)=>i!==a && i!==b));
       }
     }
-    if (prior.length<2)
-      for (const inputs of inputBlocks) add(...escapes(inputs));
   }
 }
 if (essentialNot) {
