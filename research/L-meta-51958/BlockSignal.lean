@@ -88,4 +88,14 @@ theorem noSingleBitBlock (s : Fin 256) (hs : properBlock s.val)
   cases u : signal 0 <;> cases v : signal (field s 0) <;>
     cases w : signal (field s 1) <;> simp_all
 
+def decodeBlockInput (m : Nat) (i : Fin 8) : Bool := m.testBit i.val
+
+def blockPostedTarget (x : Fin 8 → Bool) : Bool :=
+  decide (∃ i < ([0, 3, 1, 4, 2, 4, 0, 5, 1, 5, 3, 5, 0, 6, 2, 6, 3, 6, 5, 6, 0, 7, 1, 7, 3, 7, 4, 7, 5, 7, 6, 7] : List ℕ).length / 2, (List.ofFn x).getD (([0, 3, 1, 4, 2, 4, 0, 5, 1, 5, 3, 5, 0, 6, 2, 6, 3, 6, 5, 6, 0, 7, 1, 7, 3, 7, 4, 7, 5, 7, 6, 7] : List ℕ).getD (2 * i) 0) false = true ∧ (List.ofFn x).getD (([0, 3, 1, 4, 2, 4, 0, 5, 1, 5, 3, 5, 0, 6, 2, 6, 3, 6, 5, 6, 0, 7, 1, 7, 3, 7, 4, 7, 5, 7, 6, 7] : List ℕ).getD (2 * i + 1) 0) false = true)
+
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+theorem blockTargetMatchesPosted :
+    ∀ m : Fin 256, blockTarget m.val = blockPostedTarget (decodeBlockInput m.val) := by
+  decide +kernel
 end PEqualNP.Outside.L_meta_51958
