@@ -251,6 +251,9 @@ function read(selectors, values) {
 }
 const nearBoundary = new Set(boundary.flatMap(mask =>
   [mask, ...allInputs.map(i=>mask^(1<<i))]));
+const rising = process.argv.includes('--rising-paths');
+if (rising && !process.argv.includes('--all')) throw new Error('--rising-paths requires --all');
+const evaluations = new Map();
 const samples = process.argv.includes('--all') ? all :
   process.argv.includes('--near-boundary') ? all.filter(mask=>nearBoundary.has(mask)) : boundary;
 for (const mask of samples) {
@@ -289,6 +292,7 @@ for (const mask of samples) {
     }
     values.push(out);
   }
+  if (rising) evaluations.set(mask,values);
   add(target(mask) ? values.at(-1) : -values.at(-1));
   if (counterfactual) {
     const failures = target(mask) ? edgeFailures : independentFailures;
@@ -302,6 +306,26 @@ if (essentialNot) {
   add(...notFalseOnIndependent);
   add(...edgeFailures);
   add(...independentFailures);
+}
+if (rising) {
+  for (const edge of boundary.filter(target)) {
+    for (const input of allInputs.filter(i=>bit(edge,i))) {
+      const low = evaluations.get(edge^(1<<input));
+      const high = evaluations.get(edge);
+      const path = allInputs.map(i=>i===input ? truth : -truth);
+      path.unshift(-truth,-truth);
+      for (const {left,right,ops} of gates) {
+        const a = read(left,path), b = read(right,path), out = fresh();
+        const wire = path.length;
+        add(-out,a,b);
+        if (allowNot) add(-out,-ops[2]);
+        add(-out,-low[wire]);
+        add(-out,high[wire]);
+        path.push(out);
+      }
+      add(path.at(-1));
+    }
+  }
 }
 fs.writeFileSync(file, `p cnf ${count} ${clauses.length}\n${clauses.join('\n')}\n`);
 fs.writeFileSync(file + '.json', JSON.stringify({gates,samples}));
