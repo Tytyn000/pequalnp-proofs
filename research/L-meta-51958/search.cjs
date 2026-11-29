@@ -1,0 +1,206 @@
+const fs = require('node:fs');
+
+const edges = [[0,3],[1,4],[2,4],[0,5],[1,5],[3,5],[0,6],[2,6],
+  [3,6],[5,6],[0,7],[1,7],[3,7],[4,7],[5,7],[6,7]];
+const size = Number(process.argv[2]);
+const allowNot = process.argv[3] === 'one-not';
+const file = process.argv[4];
+const bit = (mask, i) => Boolean(mask & (1 << i));
+const target = mask => edges.some(([a,b]) => bit(mask,a) && bit(mask,b));
+const all = Array.from({length:256}, (_,i) => i);
+const allInputs = Array.from({length:8}, (_,i) => i);
+const boundary = all.filter(mask => target(mask)
+  ? !allInputs.some(i => bit(mask,i) && target(mask ^ (1 << i)))
+  : !allInputs.some(i => !bit(mask,i) && !target(mask | (1 << i))));
+
+let count = 0;
+const clauses = [];
+const fresh = () => ++count;
+const add = (...lits) => clauses.push(lits.join(' ') + ' 0');
+const vector = n => Array.from({length:n}, fresh);
+function exactlyOne(lits) {
+  add(...lits);
+  for (let i=0; i<lits.length; i++)
+    for (let j=i+1; j<lits.length; j++) add(-lits[i], -lits[j]);
+}
+const truth = fresh();
+add(truth);
+const gates = Array.from({length:size}, (_,i) => ({
+  left: vector(10+i), right: vector(10+i), ops: vector(allowNot ? 3 : 2)
+}));
+const strong = process.argv.includes('--strong');
+const essentialNot = process.argv.includes('--essential-not');
+if (essentialNot && !allowNot) throw new Error('--essential-not requires one-not');
+function selectedFailure(flag, positive) {
+  const arg = process.argv.find(value=>value.startsWith(flag+'='));
+  if (!arg) return undefined;
+  const mask = Number(arg.slice(flag.length+1));
+  if (!essentialNot || !boundary.includes(mask) || target(mask)!==positive)
+    throw new Error(flag+' requires a boundary mask of the appropriate polarity');
+  return mask;
+}
+const failEdge = selectedFailure('--fail-edge',true);
+const failIndependent = selectedFailure('--fail-independent',false);
+const notAt = process.argv.find(arg=>arg.startsWith('--not-at='));
+if (notAt) {
+  const index = Number(notAt.slice('--not-at='.length));
+  if (!essentialNot || !Number.isInteger(index) || index<0 || index>=size)
+    throw new Error('--not-at requires a valid position and --essential-not');
+  add(gates[index].ops[2]);
+}
+const notTrueOnEdge = [];
+const notFalseOnIndependent = [];
+const edgeFailures = [];
+const independentFailures = [];
+if (essentialNot) add(...gates.map(gate=>gate.ops[2]));
+const padding = essentialNot && strong ? vector(size) : null;
+for (let i=0; i<size; i++) {
+  const {left,right,ops} = gates[i];
+  exactlyOne(left);
+  exactlyOne(right);
+  exactlyOne(ops);
+  // AND and OR commute. NOT reads its right operand and fixes the ignored left operand to false.
+  for (let l=0; l<left.length; l++)
+    for (let r=0; r<l; r++) add(-left[l], -right[r]);
+  if (allowNot) {
+    add(-ops[2], left[0]);
+    for (let j=0; j<i; j++) add(-ops[2], -gates[j].ops[2]);
+  }
+  if (essentialNot) {
+    // Fixed to true at the bottom and false at the top, an essential NOT
+    // needs at least two later non-padding gates to yield a monotone output.
+    if (i+2>=size) add(-ops[2]);
+    else if (padding) add(-ops[2],-padding[i+2]);
+  }
+  if (padding) {
+    const pad = padding[i];
+    if (i === 0) add(-pad);
+    else add(-padding[i-1],pad);
+    add(-pad,ops[1]);
+    add(-pad,left.at(-1));
+    add(-pad,right.at(-1));
+    add(-ops[0],-left[0]);
+    add(-ops[1],-left[0]);
+    add(-left[1]);
+    add(-right[0]);
+    add(-right[1]);
+    for (let wire=2; wire<left.length; wire++)
+      add(pad,-left[wire],-right[wire]);
+  }
+  if (strong && i > 0) {
+    // In a canonical topological ordering the maximum operand index is nondecreasing.
+    const previous = gates[i-1];
+    for (let r=0; r<gates[i-1].right.length; r++)
+      for (let earlier=0; earlier<r; earlier++)
+        add(-previous.right[r], -right[earlier]);
+    // The same maximum means the two gates are independent, so break ties
+    // by the smaller operand and then by the operation.
+    for (let r=0; r<previous.right.length; r++) {
+      for (let a=0; a<=r; a++) {
+        for (let b=0; b<a; b++)
+          add(-previous.right[r],-right[r],-previous.left[a],-left[b]);
+        for (let op=0; op<ops.length; op++)
+          for (let earlier=0; earlier<op; earlier++)
+            add(-previous.right[r],-right[r],-previous.left[a],-left[a],
+              -previous.ops[op],-ops[earlier]);
+      }
+    }
+  }
+}
+if (strong) {
+  // Trim unused gates, then pad to the requested size with identity gates.
+  for (let wire=2; wire<10+size-1; wire++) {
+    const readers = gates.flatMap(({left,right}) =>
+      wire < left.length ? [left[wire],right[wire]] : []);
+    add(...readers);
+  }
+}
+if (essentialNot) {
+  for (let n=0; n<size; n++) {
+    const not = gates[n].ops[2];
+    for (let j=n+1; j<size; j++) {
+      const {left,right} = gates[j];
+      // Forbid a direct edge from NOT to the actual output gate.
+      const guard = j+1===size ? [] : padding ? [-padding[j+1]] : null;
+      if (guard) {
+        add(-not,-left[10+n],...guard);
+        add(-not,-right[10+n],...guard);
+      }
+    }
+  }
+}
+if (process.argv.includes('--control')) {
+  const known = [[1,1,2],[0,0,3],[1,0,3],[1,4,5],[0,4,8],[1,1,10],[1,2,10],[1,9,12],[1,6,13],[0,6,14],[0,5,16],[1,11,16],[1,17,18],[0,7,19],[1,15,20],[1,21,22]];
+  if (size!==known.length || essentialNot)
+    throw new Error('--control requires 16 gates and permits the monotone witness');
+  known.forEach(([op,a,b],i) => {
+    add(gates[i].ops[op]);
+    add(gates[i].left[Math.min(a,b)+2]);
+    add(gates[i].right[Math.max(a,b)+2]);
+  });
+}
+function read(selectors, values) {
+  const out = fresh();
+  selectors.forEach((s,i) => {
+    add(-s,-out,values[i]);
+    add(-s,out,-values[i]);
+  });
+  return out;
+}
+const nearBoundary = new Set(boundary.flatMap(mask =>
+  [mask, ...allInputs.map(i=>mask^(1<<i))]));
+const samples = process.argv.includes('--all') ? all :
+  process.argv.includes('--near-boundary') ? all.filter(mask=>nearBoundary.has(mask)) : boundary;
+for (const mask of samples) {
+  const values = [-truth,truth,...allInputs.map(i => bit(mask,i) ? truth : -truth)];
+  const counterfactual = essentialNot && boundary.includes(mask) ? values.slice() : null;
+  for (const {left,right,ops} of gates) {
+    const l = read(left,values), r = read(right,values), out = fresh();
+    const [and,or,not] = ops;
+    add(-and,-l,-r,out);
+    add(-and,l,-out);
+    add(-and,r,-out);
+    add(-or,l,r,-out);
+    add(-or,-l,out);
+    add(-or,-r,out);
+    if (allowNot) {
+      add(-not,r,out);
+      add(-not,-r,-out);
+      if (essentialNot && boundary.includes(mask)) {
+        const signed = target(mask) ? out : -out;
+        const witness = fresh();
+        add(-witness,not);
+        add(-witness,signed);
+        add(-not,-signed,witness);
+        (target(mask) ? notTrueOnEdge : notFalseOnIndependent).push(witness);
+        const a = read(left,counterfactual), b = read(right,counterfactual), c = fresh();
+        add(-and,-a,-b,c);
+        add(-and,a,-c);
+        add(-and,b,-c);
+        add(-or,a,b,-c);
+        add(-or,-a,c);
+        add(-or,-b,c);
+        // Fix NOT to false on edges and true on maximal independent sets.
+        add(-not,target(mask) ? -c : c);
+        counterfactual.push(c);
+      }
+    }
+    values.push(out);
+  }
+  add(target(mask) ? values.at(-1) : -values.at(-1));
+  if (counterfactual) {
+    const failures = target(mask) ? edgeFailures : independentFailures;
+    const failure = target(mask) ? -counterfactual.at(-1) : counterfactual.at(-1);
+    failures.push(failure);
+    if (mask===failEdge || mask===failIndependent) add(failure);
+  }
+}
+if (essentialNot) {
+  add(...notTrueOnEdge);
+  add(...notFalseOnIndependent);
+  add(...edgeFailures);
+  add(...independentFailures);
+}
+fs.writeFileSync(file, `p cnf ${count} ${clauses.length}\n${clauses.join('\n')}\n`);
+fs.writeFileSync(file + '.json', JSON.stringify({gates,samples}));
+console.log(JSON.stringify({count,clauses:clauses.length,samples:samples.length}));
