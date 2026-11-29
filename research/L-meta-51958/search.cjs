@@ -115,14 +115,20 @@ if (strong) {
     add(...readers);
   }
 }
-if (process.argv.includes('--four-block-cuts')) {
+if (process.argv.includes('--four-block-cuts') || process.argv.includes('--block-width-cuts')) {
   if (!strong) throw new Error('--four-block-cuts requires the output at the end');
   const inputBlocks = [];
-  for (let a=0;a<8;a++)
-    for (let b=a+1;b<8;b++)
-      for (let c=b+1;c<8;c++)
-        for (let d=c+1;d<8;d++) inputBlocks.push([a+2,b+2,c+2,d+2]);
-  const dependencies = inputBlocks.map(inputs => {
+  const general = process.argv.includes('--block-width-cuts');
+  for (let mask=1;mask<255;mask++) {
+    const inputs = allInputs.filter(i=>bit(mask,i)).map(i=>i+2);
+    if (!general && inputs.length!==4) continue;
+    const inside = all.filter(x=>(x&mask)===x);
+    const outside = all.filter(y=>(y&mask)===0);
+    const rows = new Set(inside.map(x=>outside.map(y=>Number(target(x|y))).join('')));
+    const width = Math.ceil(Math.log2(rows.size));
+    if (width>=2) inputBlocks.push({inputs,width});
+  }
+  const dependencies = inputBlocks.map(({inputs,width}) => {
     function propagate(inBlock) {
       const wires = [-truth,-truth,...Array.from({length:8},(_,i)=>
         inputs.includes(i+2)===inBlock ? truth : -truth)];
@@ -135,7 +141,7 @@ if (process.argv.includes('--four-block-cuts')) {
       }
       return wires.slice(10);
     }
-    return {inputs, inside:propagate(true), outside:propagate(false)};
+    return {inputs,width,inside:propagate(true),outside:propagate(false)};
   });
   for (let cut=1;cut<size;cut++) {
     const later = gates.slice(cut);
@@ -146,7 +152,7 @@ if (process.argv.includes('--four-block-cuts')) {
       add(-bit,...readers);
       return bit;
     });
-    for (const {inputs,inside,outside} of dependencies) {
+    for (const {inputs,width,inside,outside} of dependencies) {
       const escapes = inputs.map(i=>live[i]);
       const blockSignals = live.slice(10).map((active,i)=>{
         const crosses = fresh(), mixed = fresh();
@@ -161,8 +167,11 @@ if (process.argv.includes('--four-block-cuts')) {
       });
       // Outside-only signals carry no information about the block.
       // A mixed signal invalidates the one-way separation argument.
-      if (cut<3) add(...escapes);
-      else for (let a=0;a<cut;a++) {
+      if (cut<width) add(...escapes);
+      else if (width===2) {
+        for (let a=0;a<cut;a++)
+          add(...escapes,...blockSignals.filter((_,i)=>i!==a));
+      } else for (let a=0;a<cut;a++) {
         for (let b=a+1;b<cut;b++)
           add(...escapes,...blockSignals.filter((_,i)=>i!==a && i!==b));
       }
