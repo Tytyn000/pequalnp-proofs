@@ -166,17 +166,21 @@ if (process.argv.includes('--four-block-cuts') || process.argv.includes('--block
         return crosses;
       });
       blockSignals.push(...inputs.map(i=>live[i]));
-      const signalCount = blockSignals.length;
       // Outside-only signals carry no information about the block.
       // A mixed signal invalidates the one-way separation argument.
-      if (signalCount<width) add(...escapes);
-      else if (width===2) {
-        for (let a=0;a<signalCount;a++)
-          add(...escapes,...blockSignals.filter((_,i)=>i!==a));
-      } else for (let a=0;a<signalCount;a++) {
-        for (let b=a+1;b<signalCount;b++)
-          add(...escapes,...blockSignals.filter((_,i)=>i!==a && i!==b));
+      // A true counter literal certifies that at least k signals cross.
+      let previous = [truth, ...Array(width).fill(-truth)];
+      for (const signal of blockSignals) {
+        const next = [truth];
+        for (let k=1;k<=width;k++) {
+          const atLeast = fresh();
+          add(-atLeast,previous[k],signal);
+          add(-atLeast,previous[k],previous[k-1]);
+          next.push(atLeast);
+        }
+        previous = next;
       }
+      add(...escapes,previous[width]);
     }
   }
 }
