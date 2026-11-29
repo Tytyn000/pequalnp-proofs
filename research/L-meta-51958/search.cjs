@@ -115,6 +115,44 @@ if (strong) {
     add(...readers);
   }
 }
+if (process.argv.includes('--four-block-cuts')) {
+  if (!strong) throw new Error('--four-block-cuts requires the output at the end');
+  const inputBlocks = [];
+  for (let a=0;a<8;a++)
+    for (let b=a+1;b<8;b++)
+      for (let c=b+1;c<8;c++)
+        for (let d=c+1;d<8;d++) inputBlocks.push([a+2,b+2,c+2,d+2]);
+  for (let cut=1;cut<size;cut++) {
+    const later = gates.slice(cut);
+    const live = Array.from({length:10+cut},(_,wire)=>{
+      const readers = later.flatMap(({left,right})=>[left[wire],right[wire]]);
+      const bit = fresh();
+      for (const reader of readers) add(-reader,bit);
+      add(-bit,...readers);
+      return bit;
+    });
+    const prior = live.slice(10);
+    const earlier = gates.slice(0,cut);
+    function escapes(inputs) {
+      // The prefix signals must depend only on the selected block.
+      // Reading any outside input before the cut invalidates this test.
+      const outsideReads = Array.from({length:8},(_,i)=>i+2)
+        .filter(wire=>!inputs.includes(wire))
+        .flatMap(wire=>earlier.flatMap(({left,right})=>[left[wire],right[wire]]));
+      return [...inputs.map(i=>live[i]),...outsideReads];
+    }
+    // If three gate signals cross the cut, the width test has no restriction.
+    // Otherwise every choice of four original inputs needs a direct read.
+    for (let a=0;a<prior.length;a++) {
+      for (let b=a+1;b<prior.length;b++) {
+        const remaining = prior.filter((_,i)=>i!==a && i!==b);
+        for (const inputs of inputBlocks) add(...escapes(inputs),...remaining);
+      }
+    }
+    if (prior.length<2)
+      for (const inputs of inputBlocks) add(...escapes(inputs));
+  }
+}
 if (essentialNot) {
   for (let n=0; n<size; n++) {
     const not = gates[n].ops[2];
